@@ -35,8 +35,10 @@ dnsmasq: failed to send packet: Operation not permitted
 ```
 
 After the fifth rebuild the route cache was disabled until reboot, then socket
-buffers ran out — traffic stopped while Wi-Fi stayed associated and LAN and
-the web UI kept working.
+buffers ran out — traffic stopped. Wi-Fi stayed associated, LAN kept working
+and the router still answered ping, but the **web UI no longer loaded**: from
+the outside it looked like "the router is connected, yet there is no
+internet".
 
 Why configuration cannot fix it:
 
