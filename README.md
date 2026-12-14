@@ -337,6 +337,38 @@ read USB — TFTP only; Linux on the router does.
 
 ### 5.6. Loading initramfs via U-Boot/TFTP
 
+#### If the router still boots stock firmware `[P]`
+
+We **never did this part on a live stock device**: our `(IPQ) #` appeared after
+the kernel slots had already been overwritten. Below is the order that follows
+from the verified bootloader behaviour; the unverified step is marked `[P]`.
+
+Why you cannot "just enter U-Boot": there is no `bootdelay` pause, keys are not
+captured during boot, and stock ignores input. The prompt appears only when the
+kernel fails to boot.
+
+1. **Prepare everything before rebooting** — after step 3 the router will not
+   boot on its own: a TFTP server with `…-initramfs-uImage`, Ethernet between PC
+   and router (link-local `169.254.x.x`), UART with logging, the sysupgrade image
+   over HTTP or on a USB drive. A NAND dump should already exist.
+2. **Get a shell on stock**, one of two ways:
+   - UART: press `Ctrl+C` at `Press Ctrl+C to enter RAMFS...` — per §8.1.4 stock
+     then gives a RAMFS shell `[P]`;
+   - over the network: XMiR-Patcher (`openwrt-xiaomi/xmir-patcher`) on stock
+     `2.29.5` gives `root` over SSH without UART — this path worked for us.
+3. **Make both kernel slots unbootable** so U-Boot drops to its prompt:
+
+   ```sh
+   cat /proc/mtd                                  # confirm kernel0/kernel1 numbers
+   dd if=/dev/zero of=/dev/mtd4 bs=1M count=1     # kernel0
+   dd if=/dev/zero of=/dev/mtd5 bs=1M count=1     # kernel1
+   sync; reboot
+   ```
+
+   This deliberately breaks boot: without a working UART and TFTP there is no
+   way back. Breaking only one slot is useless — U-Boot boots the other one.
+4. After the reboot the console shows `(IPQ) #` — the commands below follow.
+
 Run a TFTP server (UDP/69) on the PC in the directory with the initramfs:
 
 ```sh
@@ -469,13 +501,13 @@ load.
 
 | Metric | Value |
 | --- | --- |
-| Window | 15:05:25 → 15:47:59, uptime 224 → 2778 s (**~42.6 min** under load) |
-| Samples (every 30 s) | 86 |
-| `rx_packets` | 656,277 → 12,453,627 (**+11.8 M packets**) |
+| Window | 15:05:25 → 15:50:29, uptime 224 → 2898 s (**~44.6 min** under load) |
+| Samples (every 30 s) | 90 |
+| `rx_packets` | 656,277 → 13,060,283 (**+12.4 M packets**) |
 | Stall windows | **0** |
 | 30 s delta | min 72,278, max 256,801 packets |
 | Link | `carrier=1`, `speed=1000` throughout |
-| `rx_bytes` | ≈3.0 GB |
+| `rx_bytes` | ≈3.1 GB |
 
 Before the fix the stall appeared at 108–650 s of uptime — the test window
 covers the worst observed case more than four times over. A 24-hour uptime was
