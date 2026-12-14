@@ -189,6 +189,43 @@ output. Never join `TX` to `TX`.
    `screen /dev/tty.usbserial-* 115200` (macOS), `picocom -b 115200 /dev/ttyUSB0`.
 7. Power the router on. The log starts with `U-Boot 2012.07` (section 5.3).
 
+#### Finding ground with a multimeter
+
+1. Set the multimeter to continuity (beep) or resistance up to 200 Ω.
+2. Put one probe on a **known ground**: a metal screw/shield of the board or the
+   outer contact of the 12 V power jack.
+3. Touch the pads with the other probe: `GND` beeps and reads ≈0 Ω; `3V3` and
+   the signal pads do not (tens of kΩ or more).
+4. Cross-check with power applied: voltmeter mode, black probe on the ground you
+   found, red probe on pad 1 — expect ≈3.3 V; pads 2 and 4 also idle at ≈3.3 V
+   (the UART lines are pulled up).
+5. Never measure voltage in continuity mode and do not drag probes across
+   neighbouring pads with power on — it is easy to short `3V3` into a signal pad.
+
+#### Checking that bytes arrive, without a terminal
+
+This is how we verified the contact on the live R3D: one probe on pad 2
+(`Green/RX`), the other on `GND`, then we pushed zero bytes (`0x00`) out of the
+adapter.
+
+- idle line ≈**3.3 V**;
+- while sending zeros the voltage **drops** (a multimeter averages: `0x00` is
+  almost all low bits, so the drop is obvious; with `0x55` it is roughly half);
+- transmission stops — back to 3.3 V.
+
+How to read it:
+
+| What you see | Conclusion |
+| --- | --- |
+| Voltage drops while sending | the wire from the adapter's `TXD` reaches the board, contact is good |
+| Stays at 3.3 V, never moves | no contact, or the wires are swapped (`TX` is not on pad 2) |
+| Exactly 0 V on pad 2 | the line is shorted to ground — check the probes |
+| ≈5 V instead of 3.3 V | the adapter is in 5 V mode — **disconnect immediately** |
+
+A multimeter shows an average, so the number is approximate; a scope or logic
+analyser is more precise. The same works in reverse: pad 4 (`White/TX`) shows
+activity when the router transmits — handy during boot.
+
 #### Mechanics: why it "works, then stops"
 
 A female Dupont connector on a bare through-hole holds poorly: receive (`RX`)
