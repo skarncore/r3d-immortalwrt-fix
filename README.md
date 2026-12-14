@@ -119,6 +119,19 @@ LuCI with English and Russian. No third-party configs, MACs or passwords.
 
 ## 5. Installing from stock firmware (detailed)
 
+### 5.0. Image types and which one actually works
+
+| Image | How it is usually written | Result on R3D |
+| --- | --- | --- |
+| `…-factory.bin` | from U-Boot: `nand erase` + `nand write` (or "recovery" guides for other Xiaomi models) | **does not boot**: U-Boot writes a raw UBI without ECC, and kernel `6.6.73` (24.10.0) answers `ECC error -74`; kernel `6.6.159` (24.10.7) can read it, but a bootloader-written image is not trustworthy |
+| `…-sysupgrade.bin` | from a running OpenWrt/ImmortalWrt or from RAMFS: `sysupgrade -n -v` | proper UBI with ECC and headers, boots normally — **recommended path** |
+| `…-initramfs-uImage` | U-Boot: `tftpboot 0x44000000 …` + `bootm 0x44000000` | writes nothing to NAND, runs in RAM; needed to get into a system and run `sysupgrade` from stock |
+
+That is why the release has exactly two images: `initramfs-uImage` (RAM) and
+`sysupgrade.bin` (NAND write). `factory.bin` is **not** published on purpose:
+"write the factory image from U-Boot" is the path that produces
+`ECC error -74`.
+
 ### 5.1. What you need
 
 | Item | Why |
