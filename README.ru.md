@@ -2,15 +2,28 @@
 
 [English version →](README.md)
 
-Патчи и готовые образы для Xiaomi Mi Router HD (R3D, IPQ8064 + QCA8337):
-лечат остановку **приёма** на WAN в OpenWrt/ImmortalWrt 24.10.
+Патчи, готовые образы и подробная инструкция для Xiaomi Mi Router HD (R3D,
+IPQ8064 + QCA8337). Лечит остановку **приёма** на WAN в OpenWrt/ImmortalWrt
+24.10 и описывает весь путь: от заводской прошивки до рабочего образа.
 
 ---
 
-## 1. История: зачем вообще трогали заводскую прошивку
+## 1. Коротко
 
-Стоковая прошивка R3D (OEM на ядре ≤ 3.5, сборка OpenWrt 12.09) страдала
-переполнением **маршрутного кэша ядра**:
+- Симптом: через 1–15 минут после загрузки интернет пропадает, **приём** на
+  `wan` встаёт, передача продолжается, линк живой (`carrier=1`, `speed=1000`).
+- Причина: регресс DSA в 24.10 — коммутатор QCA8337 получает
+  `rx-internal-delay-ps = 1000` вместо `2000`.
+- Лечение: два патча (DTS + драйвер `qca8k`) и своя сборка из тега `v24.10.7`.
+- Готовые образы: в релизе этого репозитория; ставить со стока — только через
+  UART 3,3 В (SSH на стоке не включается).
+
+## 2. История: с чего началось и что мешало
+
+### 2.1. Исходная проблема — маршрутный кэш стоковой прошивки
+
+Стоковый R3D (OEM на ядре ≤ 3.5, сборка OpenWrt 12.09) страдал переполнением
+маршрутного кэша ядра:
 
 ```text
 IPv4: eth0: 5 rebuilds is over limit, route caching disabled
@@ -19,152 +32,151 @@ trafficd: connect error : No buffer space available
 dnsmasq: failed to send packet: Operation not permitted
 ```
 
-После пятого сброса ядро выключало кэш маршрутов до перезагрузки; дальше
-исчерпывались буферы, и трафик наружу пропадал, при этом Wi-Fi оставался
-ассоциированным, LAN работал, а веб-интерфейс был жив. То есть «роутер вроде
-подключён, но интернета нет».
+После пятого сброса кэш маршрутов отключался до перезагрузки, затем
+исчерпывались сокетные буферы — трафик наружу пропадал, при этом Wi-Fi
+оставался ассоциированным, LAN и веб-интерфейс работали.
 
-Почему это не лечится настройками:
+Почему настройками не лечится:
 
-- маршрутный кэш удалён из Linux начиная с 3.6 — в современном ядре такого
-  механизма просто нет; на R3D он есть и упирается в порог
-  `/proc/sys/net/ipv4/rt_cache_rebuild_count` (по умолчанию 4);
-- официальной поддержки R3D в OpenWrt нет: в 23.05.5 и 24.10.4 профиля
-  нет, существуют только сторонние сборки;
-- попытка уйти в режим «wired relay» (мост) сделала хуже: 516 эпизодов
-  «Internet access lost» за 12 часов, медиана простоя 14 с, суммарно 25 %
+- механизм удалён из Linux в 3.6 — на современном ядре его нет вовсе;
+- на R3D он есть и упирается в `/proc/sys/net/ipv4/rt_cache_rebuild_count`
+  (по умолчанию 4);
+- официальной поддержки R3D в OpenWrt нет (в 23.05.5 и 24.10.4 профиля нет);
+- режим «wired relay» (мост) сделал хуже: 516 обрывов за 12 часов, 25 %
   времени без связи;
-- плановая/сторожевая перезагрузка (в том числе «раз в час») — только
-  маска: возвращает кэш, причину не убирает.
+- плановые/сторожевые перезагрузки — маска: кэш возвращается, причина нет.
 
-Отсюда решение перейти на прошивку с современным ядром (6.6), где этого
-механизма нет. Так и начался путь, описанный ниже.
+Отсюда решение уйти на ядро 6.6 (ImmortalWrt 24.10.x).
 
-## 2. Симптом уже на 24.10.x: заморозка приёма
+### 2.2. Хронология проблем и их решений
+
+| Шаг | Проблема | Что выяснилось | Решение |
+| --- | --- | --- | --- |
+| 1 | Сток с деградацией маршрутного кэша | код кэша есть только в ядрах ≤ 3.5 | замена прошивки на 24.10.x |
+| 2 | SSH на стоке не включается | образа с `ssh_en` в открытом доступе нет; включение только через NVRAM | UART-консоль 3,3 В |
+| 3 | UART: контакт TX нестабилен | на голых сквозных отверстиях провод держится плохо | паяный гребень 2,54 мм или штырьки с фиксацией |
+| 4 | Нет паузы в U-Boot | в окне `bootdelay` клавиши не перехватываются | вход через `Press Ctrl+C to enter RAMFS...`, а при неудачной загрузке ядра — приглашение `(IPQ) #` |
+| 5 | TFTP на macOS | штатный `tftpd` в фоне молча умирает, порт 69 не слушается | UDP-сервер на Python под `sudo` |
+| 6 | Образ, записанный прямо из U-Boot, не грузится | сырой UBI без ECC → `ECC error -74` на ядре `6.6.73` (24.10.0) | ставить 24.10.7 (`6.6.159`) либо писать через `sysupgrade` из Linux |
+| 7 | После установки интернет всё равно пропадает | заморозка **приёма** WAN: регресс DSA `rx-internal-delay-ps` | сторож `wanwatch` как обход, затем своя сборка с патчем |
+| 8 | Тест `unbind`/`bind` драйвера `qca8k` | коммутатор падает: все LAN-LED гаснут, LAN не отвечает, WAN пингуется | только передёргивание питания; впредь не делать удалённо |
+| 9 | Сборка: фиды не установлены | образ собирается без LuCI (нет веб-интерфейса) | `feeds update -a && feeds install -a` до `defconfig` |
+| 10 | `make defconfig` | молча меняет устройство на первое в subtarget | вернуть `CONFIG_TARGET_ipq806x_generic_DEVICE_xiaomi_mi-router-hd=y` после `defconfig` |
+| 11 | Русский язык LuCI | i18n-пакеты помечены `HIDDEN:=1`, `defconfig` их выбрасывает | прописать `CONFIG_PACKAGE_luci-i18n-*-ru=y` в `.config` вручную |
+| 12 | `luci-ssl` и `libustream` | `opkg: Cannot install package …` — clash `/lib/libustream-ssl.so` | оставить только `libustream-mbedtls` (его требует `luci-ssl`) |
+| 13 | Патч, набранный руками | `patch: **** malformed patch at line N` | генерировать `diff -u` из настоящего исходника |
+| 14 | Диск 19 ГБ | `No space left` в середине сборки | дерево ~20–25 ГБ: отдельный диск и `mount --bind` |
+| 15 | Медленные/зависшие загрузки исходников | `curl` висит на CDN, обрывы канала | докачка (`curl -C -`), повторные попытки, где можно — параллельно |
+
+## 3. Симптом и причина подробно
+
+Симптом:
 
 - интернет пропадает через 1–15 минут после загрузки (иногда дольше);
 - **приём** на `wan` встаёт, **передача** продолжается;
 - линк живой: `carrier=1`, `speed=1000`, IP и шлюз на месте;
-- `rx_errors`, `rx_fifo_errors`, `rx_missed_errors` — нули, `softnet_stat`
+- `rx_errors`/`rx_fifo_errors`/`rx_missed_errors` — нули, `softnet_stat`
   `dropped=0`, conntrack и дескрипторы далеко от пределов, `dmesg` чистый;
 - LAN и Wi-Fi работают, LuCI открывается;
 - восстанавливается только сбросом коммутатора или перезагрузкой.
 
-Быстрая проверка (30 секунд):
+Проверка за 30 секунд:
 
 ```sh
-cat /sys/class/net/wan/statistics/rx_packets   # дважды с паузой 20–30 с
+cat /sys/class/net/wan/statistics/rx_packets   # дважды, пауза 20–30 с
 cat /sys/class/net/wan/carrier /sys/class/net/wan/speed
 ```
 
-`rx_packets` не растёт при `carrier=1` и рабочем IP — это оно.
-
-## 3. Причина: регресс DSA, потерянная RX-задержка
-
-При переходе со swconfig на DSA (OpenWrt 24.10) потерялся фикс 2016 года:
-коммутатор QCA8337 получает `rx-internal-delay-ps = 1000` вместо `2000` на
-CPU-порту. В 23.05 было 2000. Неверная задержка приёма на RGMII-линке
-останавливает приём, но не передачу.
-
-- openwrt/openwrt#18979 — описание;
-- PR #26259 — восстановление RX-задержки и `MAC_PWR_SEL` для ipq806x;
-- платы Xiaomi R3D в списке PR нет, её DTS правится отдельно.
-
-Проверка на устройстве:
+Причина: при переходе swconfig → DSA (24.10) потерялся фикс 2016 года —
+CPU-порт QCA8337 получает `rx-internal-delay-ps = 1000` вместо `2000`.
+Ссылки: openwrt/openwrt#18979, PR #26259; платы R3D в PR нет.
 
 ```sh
 cat /sys/firmware/devicetree/base/soc/mdio@37000000/switch@10/ports/port@0/rx-internal-delay-ps | hexdump -C
-# 0000 03e8 = 1000 — сломано;  0000 07d0 = 2000 — исправлено
+# 03e8 = 1000 — сломано;  07d0 = 2000 — исправлено
 ```
 
 ## 4. Что в этом репозитории
 
 | Файл | Назначение |
 | --- | --- |
-| `patches/0001-ipq806x-r3d-rx-internal-delay-2000.patch` | DTS: `port@0/rx-internal-delay-ps = <2000>` (tx остаётся 1000) |
-| `patches/0002-net-dsa-qca8k-mac-pwr-sel-rgmii1.patch` | драйвер `qca8k`: для `compatible = "xiaomi,mi-router-hd"` — 1,8 В на RGMII1 (бит 18) вместо RGMII0 |
-| release assets | `squashfs-sysupgrade.bin`, `initramfs-uImage`, `sha256sums.txt` |
+| `patches/0001-ipq806x-r3d-rx-internal-delay-2000.patch` | DTS: `port@0/rx-internal-delay-ps = <2000>`, `tx` остаётся 1000 |
+| `patches/0002-net-dsa-qca8k-mac-pwr-sel-rgmii1.patch` | `qca8k`: для `compatible = "xiaomi,mi-router-hd"` — 1,8 В на RGMII1 (бит 18) вместо RGMII0 |
+| release assets | `…-squashfs-sysupgrade.bin`, `…-initramfs-uImage`, `sha256sums.txt` |
 
 Про второй патч честно: штатный код считает, что для `qcom,ipq8064` 1,8 В
-нужны на RGMII0, а у этой платы WAN висит на RGMII1. Влияние `MAC_PWR_SEL`
-на заморозку отдельно не доказано `[П]`; основной фикс — задержка RX.
+нужны на RGMII0, а у этой платы WAN на RGMII1. Влияние `MAC_PWR_SEL` на
+заморозку отдельно не доказано `[П]`; основной фикс — задержка RX.
 
-## 5. Готовые образы
+Образы собраны из тега `v24.10.7` (ядро `6.6.159`, `r34055`). Внутри — только
+умолчания ImmortalWrt: LAN `192.168.1.1`, DHCP, root без пароля, LuCI с
+русским и английским. Никаких чужих конфигов, MAC и паролей.
 
-Собраны из тега `v24.10.7` (ядро `6.6.159`, `r34055`). Внутри нет чужих
-конфигов, паролей и MAC: только умолчания ImmortalWrt (LAN `192.168.1.1`,
-DHCP, root без пароля). Есть LuCI и русский язык интерфейса.
+## 5. Установка с заводской прошивки (подробно)
 
-| Образ | Куда |
+### 5.1. Что понадобится
+
+| Что | Зачем |
 | --- | --- |
-| `...-squashfs-sysupgrade.bin` | ставится из системы/RAMFS через `sysupgrade` |
-| `...-initramfs-uImage` | грузится через U-Boot/TFTP, работает в RAM |
+| USB-TTL **3,3 В** (CP2102/CH340) с переключателем | консоль, 115200 8N1 |
+| Dupont-провода + гребень 2,54 мм (лучше паяный) | стабильный контакт TX |
+| Флешка/диск | дамп NAND до изменений |
+| ПК с Ethernet | TFTP для U-Boot и HTTP с образом |
+| Терминал: `screen`, `minicom` или PuTTY | консоль |
 
-Сборка своими руками:
+### 5.2. Подключение UART
 
-```sh
-# Ubuntu/Debian, ~25 ГБ диска
-sudo apt install build-essential git gawk flex bison libssl-dev libncurses-dev \
-  rsync unzip wget file cpio subversion swig libelf-dev zstd device-tree-compiler ccache python3
+1. Разберите корпус, найдите ряд из 4 площадок с маркировкой
+   (`3V3`, `RX`, `GND`, `TX` — порядок смотреть на шелкографии платы).
+2. Подключите **только три** провода: `GND` ↔ `GND`, `TX` адаптера → `RX`
+   роутера, `RX` адаптера → `TX` роутера. **`3V3` не подключать.**
+3. `GND` проверьте мультиметром на звонкость с экраном/землёй платы.
+4. Терминал: `115200 8N1`, без flow control. Пример:
+   `screen /dev/tty.usbserial-* 115200` (macOS) или `picocom -b 115200 /dev/ttyUSB0`.
 
-git clone --depth 1 -b v24.10.7 https://github.com/immortalwrt/immortalwrt.git
-cd immortalwrt
-./scripts/feeds update -a && ./scripts/feeds install -a   # без этого не будет LuCI
+### 5.3. Вход в консоль
 
-# патч DTS: либо применить 0001 из корня дерева (patch -p1), либо поправить строку в
-# target/linux/ipq806x/files-6.6/arch/arm/boot/dts/qcom/qcom-ipq8064-mi-router-hd.dts
-cp <путь>/patches/0002-net-dsa-qca8k-mac-pwr-sel-rgmii1.patch target/linux/generic/pending-6.6/
+Включите роутер, смотрите лог:
 
-echo 'CONFIG_TARGET_ipq806x=y' > .config
-echo 'CONFIG_TARGET_ipq806x_generic=y' >> .config
-echo 'CONFIG_TARGET_ipq806x_generic_DEVICE_xiaomi_mi-router-hd=y' >> .config
-echo 'CONFIG_PACKAGE_luci=y' >> .config
-echo 'CONFIG_PACKAGE_luci-ssl=y' >> .config
-make defconfig
-# ВАЖНО: defconfig молча ставит первое устройство subtarget'а.
-# Вернуть своё и больше defconfig не вызывать:
-sed -i 's/DEVICE_<первое_в_списке>/DEVICE_xiaomi_mi-router-hd/g' .config
-grep '^CONFIG_TARGET_ipq806x_generic_DEVICE_' .config
+- в момент загрузки ядра печатается `Press Ctrl+C to enter RAMFS...` —
+  нажмите `Ctrl+C`, получите RAMFS-шелл;
+- если загрузка ядра не удалась, управление вернётся в U-Boot с приглашением
+  `(IPQ) #` — там работают `setenv`, `tftpboot`, `bootm`, `printenv`;
+- в окне `bootdelay` клавиши не перехватываются — это норма для R3D.
 
-make -j$(nproc) download
-make -j$(nproc)
-ls bin/targets/ipq806x/generic/*sysupgrade.bin
-```
-
-## 6. Установка **с заводской прошивки**
-
-SSH на стоке включить нельзя, поэтому путь один — **UART 3,3 В**. Это
-безопасно, если делать по шагам и не подключать питание от адаптера.
-
-### 6.1. Железо
-
-- USB-TTL **3,3 В** (CP2102/CH340) с переключателем напряжения;
-- Dupont-провода, лучше паяный гребень 2,54 мм (на голых отверстиях контакт
-  TX пропадает);
-- флешка/диск для дампа NAND;
-- ПК с Ethernet: на нём TFTP для загрузчика и HTTP с образом.
-
-Подключение: только `GND`, `TX`, `RX` (TX адаптера → RX роутера, RX
-адаптера → TX роутера). `3V3` **не подключать**. Терминал `115200 8N1`,
-без flow control.
-
-### 6.2. Вход в консоль
-
-- на стоке при загрузке ядра печатается `Press Ctrl+C to enter RAMFS...` —
-  `Ctrl+C` даёт RAMFS-шелл;
-- если загрузка ядра не удалась, управление возвращается в U-Boot с
-  приглашением `(IPQ) #` (`setenv`, `tftpboot`, `bootm` работают);
-- в окне `bootdelay` клавиши не перехватываются — для R3D это норма.
-
-### 6.3. Бэкап NAND (обязательно)
+### 5.4. Бэкап NAND (не пропускать)
 
 ```sh
-cat /proc/mtd          # у R3D раскладка не как у других Xiaomi
-dd if=/dev/mtdblockN of=/mnt/usb/mtdN.bin bs=1M    # по каждому разделу
-md5sum /mnt/usb/mtdN.bin
+cat /proc/mtd                     # список разделов именно этого устройства
+mkdir -p /mnt/usb
+mount /dev/sda1 /mnt/usb          # флешка
+dd if=/dev/mtdblock0 of=/mnt/usb/mtd0.bin bs=1M     # и так по каждому разделу
+md5sum /mnt/usb/mtd*.bin
 ```
 
-### 6.4. Загрузка initramfs через U-Boot
+Запишите вывод `cat /proc/mtd` в файл: он понадобится для восстановления.
+Не совпадайте с раскладками других моделей Xiaomi — у R3D она своя.
+
+### 5.5. Загрузка initramfs через U-Boot/TFTP
+
+На ПК поднимите TFTP (UDP/69) в каталоге с `…-initramfs-uImage`:
+
+```sh
+# macOS/Linux: штатный tftpd в фоне ненадёжен, проще так:
+python3 - <<'PY'
+import socket
+addr=('0.0.0.0',69)
+s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.bind(addr)
+print('TFTP на 69, каталог: текущий')
+# ... минимальный сервер или используйте tftpd-hpa / Tftpd64 на Windows
+PY
+```
+
+Проще взять `tftpd-hpa` (Linux) или Tftpd64 (Windows). На macOS удобнее
+`dnsmasq --enable-tftp --tftp-root=<каталог> --port=0` либо Python-сервер:
+главное — видеть входящий RRQ, иначе непонятно, дошёл ли запрос.
+
+В консоли U-Boot:
 
 ```text
 setenv ipaddr 169.254.196.50
@@ -174,54 +186,118 @@ tftpboot 0x44000000 immortalwrt-ipq806x-generic-xiaomi_mi-router-hd-initramfs-uI
 bootm 0x44000000
 ```
 
-`169.254.x.x` намеренно link-local: работает без DHCP. TFTP — UDP/69.
-На macOS штатный `/usr/libexec/tftpd` в фоне молча умирает; рабочий вариант —
-UDP-сервер на Python под `sudo` (порт 69 требует root), чтобы видеть RRQ.
+`169.254.x.x` — намеренно link-local: работает без DHCP. ПК должен быть в том
+же L2 (кабель напрямую или через коммутатор без VLAN-фильтрации).
 
-### 6.5. Прошивка из RAMFS
+### 5.6. Прошивка из RAMFS
+
+После `bootm` поднимется RAMFS с LAN `192.168.1.1/24`.
 
 ```sh
-# RAMFS поднимает LAN 192.168.1.1/24, кабель от ПК
+# на ПК: отдать образ и суммы по HTTP
+python3 -m http.server 8000    # в каталоге с sysupgrade.bin и sha256sums.txt
+```
+
+```sh
+# на роутере (RAMFS)
 cd /tmp
-wget http://<ip-ПК>/immortalwrt-ipq806x-generic-xiaomi_mi-router-hd-squashfs-sysupgrade.bin
+wget http://192.168.1.2:8000/immortalwrt-ipq806x-generic-xiaomi_mi-router-hd-squashfs-sysupgrade.bin
+wget http://192.168.1.2:8000/sha256sums.txt
 sha256sum -c sha256sums.txt --ignore-missing
 sysupgrade -n -v /tmp/immortalwrt-ipq806x-generic-xiaomi_mi-router-hd-squashfs-sysupgrade.bin
 ```
 
-`-n` — без сохранения конфига (на стоке сохранять нечего). После записи
-роутер перезагрузится; первый вход — `http://192.168.1.1`, сразу задать
-пароль root.
+`-n` — не сохранять конфиг (на стоке сохранять нечего). Роутер перезапишет
+NAND и перезагрузится; первый старт занимает 1–3 минуты.
 
-## 7. Подводные камни, на которые мы наступили
+### 5.7. Первый вход
 
-| Ситуация | Что происходит | Как обойти |
+1. Кабель в LAN-порт, адрес по DHCP или вручную `192.168.1.2/24`.
+2. `http://192.168.1.1` — сразу задайте пароль root.
+3. Настройте WAN под своего провайдера (DHCP/PPPoE), Wi-Fi, часовой пояс.
+4. Проверьте, что фикс на месте (раздел 6).
+
+## 6. Проверка после установки
+
+```sh
+# 1. задержка RX = 2000 (0x7d0)
+cat /sys/firmware/devicetree/base/soc/mdio@37000000/switch@10/ports/port@0/rx-internal-delay-ps | hexdump -C
+
+# 2. драйвер коммутатора встроен
+zcat /proc/config.gz 2>/dev/null | grep QCA8K || echo "проверьте CONFIG_NET_DSA_QCA8K"
+
+# 3. приём не стоит под нагрузкой
+for i in 1 2 3 4 5; do
+  cat /sys/class/net/wan/statistics/rx_packets
+  sleep 20
+done
+```
+
+Норма: `rx_packets` растёт на каждом шаге при `carrier=1`.
+
+## 7. Если что-то не так
+
+| Признак | Причина | Действие |
 | --- | --- | --- |
-| Сток: `route caching disabled` | кэш выключается до ребута, потом буферы и пропажа трафика | только смена прошивки; ребут — маска |
-| `ECC error -74` | NAND когда-то записан из U-Boot без ECC; ядро `6.6.73` (24.10.0) такую разметку не читает | взять 24.10.7 (`6.6.159`) либо писать через `sysupgrade` из Linux — после этого ошибка не возвращается |
-| «Прошивка не грузится» после записи U-Boot-образом | тот же сырой UBI | грузить initramfs по TFTP и ставить `sysupgrade` |
-| Тест `unbind`/`bind` драйвера `qca8k` | коммутатор падает: **все LAN-LED гаснут**, LAN не отвечает, WAN пингуется, ssh виснет | только передёргивание питания; не делать удалённо без физического доступа |
-| Сборка без `feeds install` | образ без LuCI (нет веб-интерфейса) | `feeds update -a && feeds install -a` до `defconfig` |
-| `make defconfig` | меняет устройство на первое в subtarget | вернуть `CONFIG_TARGET_ipq806x_generic_DEVICE_xiaomi_mi-router-hd=y` после defconfig |
-| `luci-ssl` + `libustream-openssl` | `opkg: Cannot install package …` (clash `/lib/libustream-ssl.so`) | оставить только `libustream-mbedtls` |
-| Патч, набранный руками | `patch: **** malformed patch at line N` | генерировать `diff -u` из настоящего исходника |
-| Мало места | `No space left` в середине сборки | дерево ~20–25 ГБ, отдельный диск + `mount --bind` |
+| `ECC error -74`, UBI не поднимается | NAND записан из U-Boot без ECC; ядро 24.10.0 (`6.6.73`) это не читает | грузить initramfs 24.10.7 и ставить `sysupgrade` из Linux |
+| `No space left` при сборке | мало места под `build_dir` | отдельный диск + `mount --bind` |
+| Образ без веб-интерфейса | не установлены фиды | `feeds update -a && feeds install -a`, пересобрать |
+| Собралось не то устройство | `defconfig` сбросил выбор | вернуть `CONFIG_TARGET_ipq806x_generic_DEVICE_xiaomi_mi-router-hd=y` |
+| `Cannot install package …libustream…` | clash `/lib/libustream-ssl.so` | оставить `libustream-mbedtls` только |
+| LAN-LED погасли, WAN пингуется | упал коммутатор после `unbind`/`bind` `qca8k` | передёрнуть питание; не повторять удалённо |
+| Заморозка осталась | образ без патча | проверить §6: должно быть `0x7d0` |
 
-## 8. Откат
+## 8. Сборка своими руками
 
-- система грузится: `sysupgrade` на официальный образ (держите его на флешке
-  роутера — откат без интернета);
-- сеть сломана: failsafe по reset → `192.168.1.1` → тот же `sysupgrade`;
-- не грузится ядро: UART + U-Boot/TFTP по §6.4.
+```sh
+sudo apt install build-essential git gawk flex bison libssl-dev libncurses-dev \
+  rsync unzip wget file cpio subversion swig libelf-dev zstd device-tree-compiler ccache python3
 
-## 9. Проверено
+git clone --depth 1 -b v24.10.7 https://github.com/immortalwrt/immortalwrt.git
+cd immortalwrt
+./scripts/feeds update -a && ./scripts/feeds install -a
+
+# патч DTS: применить patches/0001 из корня дерева (patch -p1) либо поправить строку
+#   target/linux/ipq806x/files-6.6/arch/arm/boot/dts/qcom/qcom-ipq8064-mi-router-hd.dts
+cp <путь>/patches/0002-net-dsa-qca8k-mac-pwr-sel-rgmii1.patch target/linux/generic/pending-6.6/
+
+echo 'CONFIG_TARGET_ipq806x=y' > .config
+echo 'CONFIG_TARGET_ipq806x_generic=y' >> .config
+echo 'CONFIG_TARGET_ipq806x_generic_DEVICE_xiaomi_mi-router-hd=y' >> .config
+echo 'CONFIG_PACKAGE_luci=y' >> .config
+echo 'CONFIG_PACKAGE_luci-ssl=y' >> .config
+echo 'CONFIG_PACKAGE_luci-i18n-base-ru=y' >> .config
+echo 'CONFIG_PACKAGE_luci-i18n-firewall-ru=y' >> .config
+make defconfig
+# defconfig сбросит устройство и выкинет скрытые i18n-пакеты — вернуть всё это
+# после defconfig и больше его не вызывать:
+sed -i 's/DEVICE_<первое_в_списке>/DEVICE_xiaomi_mi-router-hd/g' .config
+grep -q 'luci-i18n-base-ru=y' .config || echo 'CONFIG_PACKAGE_luci-i18n-base-ru=y' >> .config
+grep -q 'luci-i18n-firewall-ru=y' .config || echo 'CONFIG_PACKAGE_luci-i18n-firewall-ru=y' >> .config
+
+make -j$(nproc) download     # качает все исходники (несколько сотен МБ)
+make -j$(nproc)              # сборка
+ls -lh bin/targets/ipq806x/generic/*sysupgrade.bin
+```
+
+Требуется ~25 ГБ диска и 4 ГБ ОЗУ (при меньшем объёме поможет swap).
+
+## 9. Откат
+
+- система грузится: `sysupgrade` на официальный образ — держите файл на флешке
+  роутера, откат работает без интернета;
+- сеть сломана: failsafe по кнопке reset → `192.168.1.1` → тот же `sysupgrade`;
+- не грузится ядро: UART и U-Boot/TFTP (§5.5).
+
+## 10. Результат проверки
 
 - 45 минут непрерывной нагрузки на приём через WAN: `rx_packets` растёт без
-  пауз, `carrier=1`, `speed=1000`, нулевых окон нет;
+  пауз, `carrier=1`, `speed=1000`, окон с нулевым приёмом — 0;
 - до фикса заморозка наступала на 108–650-й секунде;
 - суточный аптайм на момент публикации не подтверждён `[П]`.
 
 ## Отказ от гарантий
 
-Прошивка сторонняя, выполняется на ваш риск. Перед записью сделайте дамп
-NAND. Авторы не отвечают за кирпич, потерю данных и блокировку со стороны
-провайдера.
+Сторонняя прошивка, выполняется на ваш риск. Перед записью сделайте дамп
+NAND. Авторы не отвечают за кирпич, потерю данных и последствия для
+провайдерского подключения.

@@ -2,16 +2,30 @@
 
 [Русская версия →](README.ru.md)
 
-Patches and ready images for Xiaomi Mi Router HD (R3D, IPQ8064 + QCA8337)
-that fix the **receive** side of the WAN link stalling on OpenWrt/ImmortalWrt
-24.10.
+Patches, ready images and a detailed guide for Xiaomi Mi Router HD (R3D,
+IPQ8064 + QCA8337). Fixes the **receive** side of the WAN link stalling on
+OpenWrt/ImmortalWrt 24.10 and documents the whole path: from stock firmware
+to a working image.
 
 ---
 
-## 1. Background: why the stock firmware had to go
+## 1. In short
 
-The stock R3D firmware (OEM on kernel ≤ 3.5, based on OpenWrt 12.09) suffered
-from **kernel route cache overflow**:
+- Symptom: 1–15 minutes after boot the internet dies, **receive** on `wan`
+  freezes, transmit keeps working, the link stays up (`carrier=1`,
+  `speed=1000`).
+- Cause: a DSA regression in 24.10 — the QCA8337 switch gets
+  `rx-internal-delay-ps = 1000` instead of `2000`.
+- Fix: two patches (DTS + `qca8k` driver) and a rebuild from tag `v24.10.7`.
+- Ready images: in this repository's release; installing from stock requires
+  3.3 V UART (SSH cannot be enabled on stock).
+
+## 2. History: how it started and what got in the way
+
+### 2.1. The original problem — stock route cache overflow
+
+The stock R3D (OEM on kernel ≤ 3.5, based on OpenWrt 12.09) suffered from
+kernel route cache overflow:
 
 ```text
 IPv4: eth0: 5 rebuilds is over limit, route caching disabled
@@ -20,33 +34,50 @@ trafficd: connect error : No buffer space available
 dnsmasq: failed to send packet: Operation not permitted
 ```
 
-After the fifth rebuild the kernel disabled the route cache until reboot;
-then socket buffers ran out and traffic stopped while Wi-Fi stayed associated,
-LAN kept working and the web UI stayed reachable. In short: "router looks
-connected, but there is no internet".
+After the fifth rebuild the route cache was disabled until reboot, then socket
+buffers ran out — traffic stopped while Wi-Fi stayed associated and LAN and
+the web UI kept working.
 
 Why configuration cannot fix it:
 
-- the route cache was removed from Linux in 3.6 — modern kernels do not have
-  this mechanism at all; R3D does, and it hits
-  `/proc/sys/net/ipv4/rt_cache_rebuild_count` (default 4);
-- R3D has no official OpenWrt support: neither 23.05.5 nor 24.10.4 lists the
-  profile; only third-party builds exist;
-- switching to "wired relay" (bridge) mode made things worse: 516
-  "Internet access lost" episodes in 12 hours, median outage 14 s, 25 % of
+- the mechanism was removed from Linux in 3.6 — modern kernels do not have it;
+- R3D has it and hits `/proc/sys/net/ipv4/rt_cache_rebuild_count` (default 4);
+- R3D has no official OpenWrt support (no profile in 23.05.5 or 24.10.4);
+- "wired relay" (bridge) mode made it worse: 516 outages in 12 hours, 25 % of
   the time offline;
-- scheduled/watchdog reboots (including "once an hour") only mask it: the
-  cache is restored, the cause is not.
+- scheduled/watchdog reboots only mask it: the cache comes back, the cause
+  does not.
 
-Hence the move to a modern kernel (6.6), where this mechanism no longer
-exists. That is where the story below begins.
+Hence the move to a 6.6 kernel (ImmortalWrt 24.10.x).
 
-## 2. Symptom on 24.10.x: receive stall
+### 2.2. Timeline of problems and solutions
+
+| Step | Problem | Finding | Solution |
+| --- | --- | --- | --- |
+| 1 | Stock degrades (route cache) | cache code exists only in kernels ≤ 3.5 | move to 24.10.x |
+| 2 | SSH cannot be enabled on stock | no image with `ssh_en` available; only via NVRAM | 3.3 V UART console |
+| 3 | UART: TX contact unstable | bare through-holes hold the wire poorly | soldered 2.54 mm header or fixed pins |
+| 4 | No pause in U-Boot | keys are not captured during `bootdelay` | enter via `Press Ctrl+C to enter RAMFS...`; on failed kernel boot the `(IPQ) #` prompt appears |
+| 5 | TFTP on macOS | stock `tftpd` silently dies in background, port 69 not listening | Python UDP server under `sudo` |
+| 6 | Image written straight from U-Boot does not boot | raw UBI without ECC → `ECC error -74` on kernel `6.6.73` (24.10.0) | use 24.10.7 (`6.6.159`) or write via `sysupgrade` from Linux |
+| 7 | Internet still dies after install | WAN **receive** stall: DSA `rx-internal-delay-ps` regression | `wanwatch` workaround, then a rebuild with the patch |
+| 8 | `unbind`/`bind` test of `qca8k` | the switch dies: all LAN LEDs dark, LAN dead, WAN still pings | power cycle only; never do it remotely |
+| 9 | Build: feeds not installed | image without LuCI (no web UI) | `feeds update -a && feeds install -a` before `defconfig` |
+| 10 | `make defconfig` | silently switches to the first device of the subtarget | restore `CONFIG_TARGET_ipq806x_generic_DEVICE_xiaomi_mi-router-hd=y` after `defconfig` |
+| 11 | Russian LuCI | i18n packages are `HIDDEN:=1`, defconfig drops them | add `CONFIG_PACKAGE_luci-i18n-*-ru=y` to `.config` manually |
+| 12 | `luci-ssl` and `libustream` | `opkg: Cannot install package …` — clash on `/lib/libustream-ssl.so` | keep only `libustream-mbedtls` (required by `luci-ssl`) |
+| 13 | Hand-typed patch | `patch: **** malformed patch at line N` | generate with `diff -u` from the real source |
+| 14 | 19 GB disk | `No space left` mid-build | tree needs ~20–25 GB: separate disk + `mount --bind` |
+| 15 | Slow/hung source downloads | `curl` hangs on the CDN, link drops | resumable downloads (`curl -C -`), retries, parallelism where possible |
+
+## 3. Symptom and cause in detail
+
+Symptom:
 
 - internet dies 1–15 minutes after boot (sometimes later);
-- **receive** on `wan` stops, **transmit** keeps working;
+- **receive** on `wan` freezes, **transmit** continues;
 - link is up: `carrier=1`, `speed=1000`, IP and gateway present;
-- `rx_errors`, `rx_fifo_errors`, `rx_missed_errors` are zero, `softnet_stat`
+- `rx_errors`/`rx_fifo_errors`/`rx_missed_errors` are zero, `softnet_stat`
   `dropped=0`, conntrack and descriptors far from limits, `dmesg` clean;
 - LAN and Wi-Fi work, LuCI is reachable;
 - only a switch reset or reboot recovers it.
@@ -58,116 +89,88 @@ cat /sys/class/net/wan/statistics/rx_packets   # twice, 20–30 s apart
 cat /sys/class/net/wan/carrier /sys/class/net/wan/speed
 ```
 
-`rx_packets` frozen with `carrier=1` and a valid IP is the bug.
-
-## 3. Cause: DSA regression, lost RX delay
-
-The swconfig → DSA conversion in OpenWrt 24.10 dropped the 2016 fix: the
-QCA8337 switch receives `rx-internal-delay-ps = 1000` instead of `2000` on
-the CPU port. 23.05 had 2000. A wrong receive delay on the RGMII link stops
-the receive path while transmit keeps working.
-
-- openwrt/openwrt#18979 — problem report;
-- PR #26259 — restores the RX delay and `MAC_PWR_SEL` for ipq806x;
-- the Xiaomi R3D board is not in that PR, its DTS has to be patched
-  separately.
-
-Verify on the device:
+Cause: the swconfig → DSA conversion (24.10) dropped the 2016 fix — the
+QCA8337 CPU port gets `rx-internal-delay-ps = 1000` instead of `2000`.
+Links: openwrt/openwrt#18979, PR #26259; the R3D board is not covered there.
 
 ```sh
 cat /sys/firmware/devicetree/base/soc/mdio@37000000/switch@10/ports/port@0/rx-internal-delay-ps | hexdump -C
-# 0000 03e8 = 1000 — broken;  0000 07d0 = 2000 — fixed
+# 03e8 = 1000 — broken;  07d0 = 2000 — fixed
 ```
 
 ## 4. What this repository contains
 
 | File | Purpose |
 | --- | --- |
-| `patches/0001-ipq806x-r3d-rx-internal-delay-2000.patch` | DTS: `port@0/rx-internal-delay-ps = <2000>` (tx stays 1000) |
-| `patches/0002-net-dsa-qca8k-mac-pwr-sel-rgmii1.patch` | `qca8k` driver: for `compatible = "xiaomi,mi-router-hd"` select 1.8 V on RGMII1 (bit 18) instead of RGMII0 |
-| release assets | `squashfs-sysupgrade.bin`, `initramfs-uImage`, `sha256sums.txt` |
+| `patches/0001-ipq806x-r3d-rx-internal-delay-2000.patch` | DTS: `port@0/rx-internal-delay-ps = <2000>`, `tx` stays 1000 |
+| `patches/0002-net-dsa-qca8k-mac-pwr-sel-rgmii1.patch` | `qca8k`: for `compatible = "xiaomi,mi-router-hd"` select 1.8 V on RGMII1 (bit 18) instead of RGMII0 |
+| release assets | `…-squashfs-sysupgrade.bin`, `…-initramfs-uImage`, `sha256sums.txt` |
 
 Honest note on the second patch: upstream assumes that for `qcom,ipq8064`
-1.8 V is needed on RGMII0, while this board routes WAN over RGMII1. The
-effect of `MAC_PWR_SEL` on the stall is not proven separately `[P]`; the
-primary fix is the RX delay.
+1.8 V is needed on RGMII0, while this board routes WAN over RGMII1. The effect
+of `MAC_PWR_SEL` on the stall is not proven separately `[P]`; the primary fix
+is the RX delay.
 
-## 5. Ready images
+Images are built from tag `v24.10.7` (kernel `6.6.159`, `r34055`). They
+contain only ImmortalWrt defaults: LAN `192.168.1.1`, DHCP, no root password,
+LuCI with English and Russian. No third-party configs, MACs or passwords.
 
-Built from tag `v24.10.7` (kernel `6.6.159`, `r34055`). They contain no
-third-party configs, passwords or MAC addresses — only ImmortalWrt defaults
-(LAN `192.168.1.1`, DHCP, no root password). LuCI with English and Russian
-UI translations is included.
+## 5. Installing from stock firmware (detailed)
 
-| Image | Use |
+### 5.1. What you need
+
+| Item | Why |
 | --- | --- |
-| `...-squashfs-sysupgrade.bin` | flash from a running system/RAMFS with `sysupgrade` |
-| `...-initramfs-uImage` | load via U-Boot/TFTP, runs in RAM |
+| USB-TTL **3.3 V** (CP2102/CH340) with voltage switch | console, 115200 8N1 |
+| Dupont wires + 2.54 mm header (soldered is better) | stable TX contact |
+| USB drive | NAND dump before any change |
+| PC with Ethernet | TFTP for U-Boot and HTTP for the image |
+| Terminal: `screen`, `minicom` or PuTTY | console |
 
-Build it yourself:
+### 5.2. UART wiring
 
-```sh
-# Ubuntu/Debian, ~25 GB of disk
-sudo apt install build-essential git gawk flex bison libssl-dev libncurses-dev \
-  rsync unzip wget file cpio subversion swig libelf-dev zstd device-tree-compiler ccache python3
+1. Open the case and locate the 4-pad row (`3V3`, `RX`, `GND`, `TX` — check
+   the silkscreen order on your board).
+2. Connect **only three** wires: `GND` ↔ `GND`, adapter `TX` → router `RX`,
+   adapter `RX` → router `TX`. Do **not** connect `3V3`.
+3. Verify `GND` continuity to the board shield with a multimeter.
+4. Terminal: `115200 8N1`, no flow control, e.g.
+   `screen /dev/tty.usbserial-* 115200` or `picocom -b 115200 /dev/ttyUSB0`.
 
-git clone --depth 1 -b v24.10.7 https://github.com/immortalwrt/immortalwrt.git
-cd immortalwrt
-./scripts/feeds update -a && ./scripts/feeds install -a   # otherwise there is no LuCI
+### 5.3. Getting a console
 
-# DTS patch: apply 0001 from the source root (patch -p1), or edit the line in
-# target/linux/ipq806x/files-6.6/arch/arm/boot/dts/qcom/qcom-ipq8064-mi-router-hd.dts
-cp <path>/patches/0002-net-dsa-qca8k-mac-pwr-sel-rgmii1.patch target/linux/generic/pending-6.6/
+Power the router on and watch the log:
 
-echo 'CONFIG_TARGET_ipq806x=y' > .config
-echo 'CONFIG_TARGET_ipq806x_generic=y' >> .config
-echo 'CONFIG_TARGET_ipq806x_generic_DEVICE_xiaomi_mi-router-hd=y' >> .config
-echo 'CONFIG_PACKAGE_luci=y' >> .config
-echo 'CONFIG_PACKAGE_luci-ssl=y' >> .config
-make defconfig
-# IMPORTANT: defconfig silently selects the first device of the subtarget.
-# Restore yours and do not call defconfig again:
-sed -i 's/DEVICE_<first_in_list>/DEVICE_xiaomi_mi-router-hd/g' .config
-grep '^CONFIG_TARGET_ipq806x_generic_DEVICE_' .config
-
-make -j$(nproc) download
-make -j$(nproc)
-ls bin/targets/ipq806x/generic/*sysupgrade.bin
-```
-
-## 6. Installing **from stock firmware**
-
-SSH cannot be enabled on the stock R3D, so the only path is **3.3 V UART**.
-It is safe when done step by step and without powering from the adapter.
-
-### 6.1. Hardware
-
-- USB-TTL **3.3 V** (CP2102/CH340) with a voltage switch;
-- Dupont wires, preferably a soldered 2.54 mm header (bare holes lose TX
-  contact);
-- a USB drive for the NAND dump;
-- a PC with Ethernet: it runs TFTP for the bootloader and HTTP for the image.
-
-Wiring: `GND`, `TX`, `RX` only (adapter TX → router RX, adapter RX → router
-TX). Do **not** connect `3V3`. Terminal: `115200 8N1`, no flow control.
-
-### 6.2. Getting a console
-
-- on stock firmware the kernel prints `Press Ctrl+C to enter RAMFS...` —
-  `Ctrl+C` gives a RAMFS shell;
+- during kernel boot it prints `Press Ctrl+C to enter RAMFS...` — press
+  `Ctrl+C` to get a RAMFS shell;
 - if the kernel boot fails, control returns to U-Boot with the `(IPQ) #`
-  prompt (`setenv`, `tftpboot`, `bootm` all work);
+  prompt (`setenv`, `tftpboot`, `bootm`, `printenv` work);
 - keys are not captured during the `bootdelay` window — normal for R3D.
 
-### 6.3. NAND backup (mandatory)
+### 5.4. NAND backup (do not skip)
 
 ```sh
-cat /proc/mtd          # R3D layout differs from other Xiaomi boards
-dd if=/dev/mtdblockN of=/mnt/usb/mtdN.bin bs=1M    # per partition
-md5sum /mnt/usb/mtdN.bin
+cat /proc/mtd                     # partition list of this exact device
+mkdir -p /mnt/usb
+mount /dev/sda1 /mnt/usb          # USB drive
+dd if=/dev/mtdblock0 of=/mnt/usb/mtd0.bin bs=1M     # repeat for every partition
+md5sum /mnt/usb/mtd*.bin
 ```
 
-### 6.4. Load initramfs via U-Boot
+Save the `cat /proc/mtd` output too. R3D's layout differs from other Xiaomi
+models — do not reuse their numbers.
+
+### 5.5. Loading initramfs via U-Boot/TFTP
+
+Run a TFTP server (UDP/69) on the PC in the directory with the initramfs:
+
+```sh
+# macOS: use dnsmasq with TFTP enabled, or a small Python server; the stock
+# /usr/libexec/tftpd does not work in background reliably.
+# Linux: tftpd-hpa. Windows: Tftpd64.
+```
+
+In the U-Boot console:
 
 ```text
 setenv ipaddr 169.254.196.50
@@ -177,46 +180,111 @@ tftpboot 0x44000000 immortalwrt-ipq806x-generic-xiaomi_mi-router-hd-initramfs-uI
 bootm 0x44000000
 ```
 
-`169.254.x.x` is deliberately link-local: no DHCP needed. TFTP uses UDP/69.
-On macOS the stock `/usr/libexec/tftpd` silently dies in background; use a
-Python UDP server under `sudo` (port 69 needs root) so you can see RRQs.
+`169.254.x.x` is deliberately link-local: it works without DHCP. Keep the PC
+on the same L2 segment (direct cable or a plain switch).
 
-### 6.5. Flash from RAMFS
+### 5.6. Flashing from RAMFS
+
+RAMFS comes up with LAN `192.168.1.1/24`.
 
 ```sh
-# RAMFS brings up LAN 192.168.1.1/24; connect the PC by cable
+# on the PC: serve the image and checksums over HTTP
+python3 -m http.server 8000    # run in the directory with the files
+```
+
+```sh
+# on the router (RAMFS)
 cd /tmp
-wget http://<PC-ip>/immortalwrt-ipq806x-generic-xiaomi_mi-router-hd-squashfs-sysupgrade.bin
+wget http://192.168.1.2:8000/immortalwrt-ipq806x-generic-xiaomi_mi-router-hd-squashfs-sysupgrade.bin
+wget http://192.168.1.2:8000/sha256sums.txt
 sha256sum -c sha256sums.txt --ignore-missing
 sysupgrade -n -v /tmp/immortalwrt-ipq806x-generic-xiaomi_mi-router-hd-squashfs-sysupgrade.bin
 ```
 
-`-n` means "do not keep config" (nothing to keep on stock). The router
-reboots; open `http://192.168.1.1` and set the root password first.
+`-n` means "do not keep config" (nothing to keep on stock). The router writes
+NAND and reboots; first boot takes 1–3 minutes.
 
-## 7. Pitfalls we hit ourselves
+### 5.7. First login
 
-| Situation | What happens | Workaround |
+1. LAN cable, DHCP address or manual `192.168.1.2/24`.
+2. `http://192.168.1.1` — set the root password immediately.
+3. Configure WAN (DHCP/PPPoE), Wi-Fi, timezone.
+4. Verify the fix (section 6).
+
+## 6. Post-install verification
+
+```sh
+# 1. RX delay must be 2000 (0x7d0)
+cat /sys/firmware/devicetree/base/soc/mdio@37000000/switch@10/ports/port@0/rx-internal-delay-ps | hexdump -C
+
+# 2. switch driver built in
+zcat /proc/config.gz 2>/dev/null | grep QCA8K || echo "check CONFIG_NET_DSA_QCA8K"
+
+# 3. receive keeps working under load
+for i in 1 2 3 4 5; do
+  cat /sys/class/net/wan/statistics/rx_packets
+  sleep 20
+done
+```
+
+Expected: `rx_packets` grows at every step while `carrier=1`.
+
+## 7. Troubleshooting
+
+| Symptom | Cause | Action |
 | --- | --- | --- |
-| Stock: `route caching disabled` | cache off until reboot, then buffers and traffic loss | only a firmware change; rebooting masks it |
-| `ECC error -74` | NAND was written from U-Boot without ECC; kernel `6.6.73` (24.10.0) cannot read it | use 24.10.7 (`6.6.159`), or write via `sysupgrade` from Linux — the error does not come back |
-| "Firmware does not boot" after a U-Boot write | the same raw UBI | load initramfs over TFTP and install with `sysupgrade` |
-| `unbind`/`bind` test of the `qca8k` driver | the switch dies: **all LAN LEDs go dark**, LAN dead, WAN still answers ping, ssh hangs | power cycle only; never do it remotely without physical access |
-| Building without `feeds install` | image without LuCI (no web UI) | `feeds update -a && feeds install -a` before `defconfig` |
-| `make defconfig` | silently switches to the first device of the subtarget | set `CONFIG_TARGET_ipq806x_generic_DEVICE_xiaomi_mi-router-hd=y` after defconfig |
-| `luci-ssl` + `libustream-openssl` | `opkg: Cannot install package …` (file clash on `/lib/libustream-ssl.so`) | keep `libustream-mbedtls` only |
-| Hand-typed patch | `patch: **** malformed patch at line N` | generate with `diff -u` from the real source |
-| Not enough disk | `No space left` mid-build | tree is ~20–25 GB; separate disk + `mount --bind` |
+| `ECC error -74`, UBI does not attach | NAND was written from U-Boot without ECC; kernel 24.10.0 (`6.6.73`) cannot read it | load 24.10.7 initramfs and install via `sysupgrade` from Linux |
+| `No space left` during build | not enough space for `build_dir` | separate disk + `mount --bind` |
+| Image without web UI | feeds not installed | `feeds update -a && feeds install -a`, rebuild |
+| Wrong device built | `defconfig` reset the selection | restore `CONFIG_TARGET_ipq806x_generic_DEVICE_xiaomi_mi-router-hd=y` |
+| `Cannot install package …libustream…` | clash on `/lib/libustream-ssl.so` | keep only `libustream-mbedtls` |
+| LAN LEDs dark, WAN still pings | switch died after `unbind`/`bind` of `qca8k` | power cycle; do not repeat remotely |
+| Stall persists | image without the patch | check section 6 for `0x7d0` |
 
-## 8. Rollback
+## 8. Building it yourself
 
-- system boots: `sysupgrade` back to the official image (keep it on the
-  router's USB drive — offline rollback);
+```sh
+sudo apt install build-essential git gawk flex bison libssl-dev libncurses-dev \
+  rsync unzip wget file cpio subversion swig libelf-dev zstd device-tree-compiler ccache python3
+
+git clone --depth 1 -b v24.10.7 https://github.com/immortalwrt/immortalwrt.git
+cd immortalwrt
+./scripts/feeds update -a && ./scripts/feeds install -a
+
+# DTS patch: apply patches/0001 from the source root (patch -p1), or edit the line in
+#   target/linux/ipq806x/files-6.6/arch/arm/boot/dts/qcom/qcom-ipq8064-mi-router-hd.dts
+cp <path>/patches/0002-net-dsa-qca8k-mac-pwr-sel-rgmii1.patch target/linux/generic/pending-6.6/
+
+echo 'CONFIG_TARGET_ipq806x=y' > .config
+echo 'CONFIG_TARGET_ipq806x_generic=y' >> .config
+echo 'CONFIG_TARGET_ipq806x_generic_DEVICE_xiaomi_mi-router-hd=y' >> .config
+echo 'CONFIG_PACKAGE_luci=y' >> .config
+echo 'CONFIG_PACKAGE_luci-ssl=y' >> .config
+echo 'CONFIG_PACKAGE_luci-i18n-base-ru=y' >> .config
+echo 'CONFIG_PACKAGE_luci-i18n-firewall-ru=y' >> .config
+make defconfig
+# defconfig resets the device and drops hidden i18n packages — restore them
+# after defconfig and do not call it again:
+sed -i 's/DEVICE_<first_in_list>/DEVICE_xiaomi_mi-router-hd/g' .config
+grep -q 'luci-i18n-base-ru=y' .config || echo 'CONFIG_PACKAGE_luci-i18n-base-ru=y' >> .config
+grep -q 'luci-i18n-firewall-ru=y' .config || echo 'CONFIG_PACKAGE_luci-i18n-firewall-ru=y' >> .config
+
+make -j$(nproc) download     # fetch all sources (several hundred MB)
+make -j$(nproc)              # build
+ls -lh bin/targets/ipq806x/generic/*sysupgrade.bin
+```
+
+Needs ~25 GB of disk and 4 GB of RAM (add swap if less).
+
+## 9. Rollback
+
+- system boots: `sysupgrade` back to the official image — keep it on the
+  router's USB drive, so rollback works offline;
 - network broken: failsafe via reset button → `192.168.1.1` → same
   `sysupgrade`;
-- kernel does not boot: UART + U-Boot/TFTP as in §6.4.
+- kernel does not boot: UART and U-Boot/TFTP (section 5.5).
 
-## 9. Verified
+## 10. Test results
 
 - 45 minutes of continuous WAN receive load: `rx_packets` grows without
   pauses, `carrier=1`, `speed=1000`, zero stall windows;
@@ -225,6 +293,6 @@ reboots; open `http://192.168.1.1` and set the root password first.
 
 ## Disclaimer
 
-Third-party firmware; use at your own risk. Dump NAND before writing.
-The authors are not responsible for bricked devices, data loss or ISP
-blocking.
+Third-party firmware; use at your own risk. Dump NAND before writing. The
+authors are not responsible for bricked devices, data loss or ISP-related
+consequences.
