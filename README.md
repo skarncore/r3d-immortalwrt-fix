@@ -373,6 +373,11 @@ kernel fails to boot.
    way back. Breaking only one slot is useless — U-Boot boots the other one.
 4. After the reboot the console shows `(IPQ) #` — the commands below follow.
 
+**Why TFTP and not the USB drive.** The R3D bootloader itself (`APPSBL`, 1 MB)
+contains the `tftpboot` string but has no `usb`, `fatload`, `loady` or `xmodem`
+(checked with `strings` on the partition dump). So U-Boot has no other channel:
+the drive and its images are read by Linux, not by U-Boot.
+
 Run a TFTP server (UDP/69) on the PC in the directory with the initramfs:
 
 ```sh
