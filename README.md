@@ -71,6 +71,7 @@ Hence the move to a 6.6 kernel (ImmortalWrt 24.10.x).
 | 13 | Hand-typed patch | `patch: **** malformed patch at line N` | generate with `diff -u` from the real source |
 | 14 | 19 GB disk | `No space left` mid-build | tree needs ~20–25 GB: separate disk + `mount --bind` |
 | 15 | Slow/hung source downloads | `curl` hangs on the CDN, link drops | resumable downloads (`curl -C -`), retries, parallelism where possible |
+| 16 | UART console: nothing before the U-Boot banner, and the stock bootloader ignores keys | the early boot stages (SBL1–SBL3) write nothing to UART at all — the log starts with `U-Boot 2012.07`; input is ignored: `uart_en=1`, `boot_wait=on`, `bootdelay=3` are already in the env, yet `Hit any key` never appears | silence before the banner is normal, not a broken link; the `(IPQ) #` prompt appears only if the kernel boot failed |
 
 ## 3. Symptom and cause in detail
 
@@ -156,6 +157,14 @@ That is why the release has exactly two images: `initramfs-uImage` (RAM) and
 
 Power the router on and watch the log:
 
+> **Nothing appears before `U-Boot 2012.07`** — and that is not a broken link:
+> the early boot stages (SBL1–SBL3) on R3D write nothing to UART at all, so
+> their messages are simply not in the log. Once the U-Boot banner is printed
+> the log is complete (kernel, `Starting kernel ...`) — nothing suppresses it.
+> Do not re-plug the wires. The bootloader ignores keys: `uart_en=1`,
+> `boot_wait=on`, `bootdelay=3` are in the env, but `Hit any key` is never
+> printed.
+
 - during kernel boot it prints `Press Ctrl+C to enter RAMFS...` — press
   `Ctrl+C` to get a RAMFS shell;
 - if the kernel boot fails, control returns to U-Boot with the `(IPQ) #`
@@ -167,7 +176,7 @@ Power the router on and watch the log:
 ```sh
 cat /proc/mtd                     # partition list of this exact device
 mkdir -p /mnt/usb
-mount /dev/sda1 /mnt/usb          # USB drive
+mount /dev/sdb1 /mnt/usb          # USB drive (the internal HDD is sda1)
 dd if=/dev/mtdblock0 of=/mnt/usb/mtd0.bin bs=1M     # repeat for every partition
 md5sum /mnt/usb/mtd*.bin
 ```
@@ -175,7 +184,74 @@ md5sum /mnt/usb/mtd*.bin
 Save the `cat /proc/mtd` output too. R3D's layout differs from other Xiaomi
 models — do not reuse their numbers.
 
-### 5.5. Loading initramfs via U-Boot/TFTP
+On R3D the **internal HDD is `sda`, the USB drive is `sdb`**: run `ls /dev/sd*`
+and `blkid` first, then `mount`. Otherwise the dump lands on the internal disk.
+
+### 5.5. The USB drive with the images
+
+Why: to carry the images to the router when there is no network yet (install
+from stock, RAMFS) and to keep the official image for rollback. U-Boot does not
+read USB — TFTP only; Linux on the router does.
+
+1. Filesystem — **FAT32**: readable by macOS, Windows and OpenWrt. Avoid
+   exFAT/NTFS, they need extra packages.
+
+   ```sh
+   diskutil list                                  # macOS: find the FLASH disk, not your Mac's
+   diskutil eraseVolume MS-DOS R3D /dev/disk4     # wipes disk 4 completely
+   ```
+
+   ```sh
+   lsblk                                          # Linux: find the flash partition
+   sudo mkfs.vfat -F 32 -n R3D /dev/sdX1          # unmount the partition first
+   ```
+
+2. Download both images and the checksums into one folder:
+
+   ```sh
+   mkdir -p ~/r3d-flash && cd ~/r3d-flash
+   gh release download v24.10.7-r3dfix1 --repo skarncore/r3d-immortalwrt-fix
+   ls -l    # initramfs ≈ 10.8 MB, sysupgrade ≈ 11.7 MB
+   ```
+
+3. **Verify the checksums on the PC, before copying:**
+
+   ```sh
+   shasum -a 256 -c sha256sums.txt      # macOS
+   sha256sum -c sha256sums.txt          # Linux
+   certutil -hashfile <file> SHA256     # Windows
+   ```
+
+   Both lines must say `OK`. On `FAILED` — re-download, do not copy: a corrupt
+   sysupgrade image in NAND means a brick.
+
+4. Copy the files to the drive (root or `r3d` folder), then `sync` and eject
+   properly (`diskutil eject /dev/disk4`).
+
+5. **Check on the router** before flashing:
+
+   ```sh
+   ls /dev/sd*; blkid                 # flash is sdb1, internal disk is sda1
+   mkdir -p /mnt/usb
+   mount /dev/sdb1 /mnt/usb
+   ls -l /mnt/usb                     # both images present, sizes are not zero
+   cd /mnt/usb && sha256sum -c sha256sums.txt   # expect: OK, OK
+   df -h /mnt/usb /tmp                # /tmp is RAM; ~12 MB free for the image
+   ```
+
+   `No such file` from `sha256sum -c` means the file name differs or the copy is
+   incomplete — do not run `sysupgrade` on such a file.
+
+6. Flash straight from the drive (already on OpenWrt/ImmortalWrt, or RAMFS):
+
+   ```sh
+   sysupgrade -n -v /mnt/usb/immortalwrt-ipq806x-generic-xiaomi_mi-router-hd-squashfs-sysupgrade.bin
+   ```
+
+   `-n` keeps no config. The drive may stay mounted read-only: `sysupgrade` only
+   reads it.
+
+### 5.6. Loading initramfs via U-Boot/TFTP
 
 Run a TFTP server (UDP/69) on the PC in the directory with the initramfs:
 
@@ -198,7 +274,7 @@ bootm 0x44000000
 `169.254.x.x` is deliberately link-local: it works without DHCP. Keep the PC
 on the same L2 segment (direct cable or a plain switch).
 
-### 5.6. Flashing from RAMFS
+### 5.7. Flashing from RAMFS
 
 RAMFS comes up with LAN `192.168.1.1/24`.
 
@@ -219,7 +295,7 @@ sysupgrade -n -v /tmp/immortalwrt-ipq806x-generic-xiaomi_mi-router-hd-squashfs-s
 `-n` means "do not keep config" (nothing to keep on stock). The router writes
 NAND and reboots; first boot takes 1–3 minutes.
 
-### 5.7. First login
+### 5.8. First login
 
 1. LAN cable, DHCP address or manual `192.168.1.2/24`.
 2. `http://192.168.1.1` — set the root password immediately.
@@ -254,6 +330,8 @@ Expected: `rx_packets` grows at every step while `carrier=1`.
 | Wrong device built | `defconfig` reset the selection | restore `CONFIG_TARGET_ipq806x_generic_DEVICE_xiaomi_mi-router-hd=y` |
 | `Cannot install package …libustream…` | clash on `/lib/libustream-ssl.so` | keep only `libustream-mbedtls` |
 | LAN LEDs dark, WAN still pings | switch died after `unbind`/`bind` of `qca8k` | power cycle; do not repeat remotely |
+| UART console "silent", no link | nothing until the U-Boot banner: SBL1–SBL3 write nothing to UART; the kernel output itself is complete | not a broken link: wait for `U-Boot 2012.07`, leave the wires alone |
+| Keys do not work on UART | stock ignores input even though `uart_en=1`, `boot_wait=on`, `bootdelay=3` are in the env | `(IPQ) #` only appears when the kernel boot fails; `setenv uart_en` is not needed |
 | Stall persists | image without the patch | check section 6 for `0x7d0` |
 
 ## 8. Building it yourself
@@ -297,7 +375,7 @@ Needs ~25 GB of disk and 4 GB of RAM (add swap if less).
   router's USB drive, so rollback works offline;
 - network broken: failsafe via reset button → `192.168.1.1` → same
   `sysupgrade`;
-- kernel does not boot: UART and U-Boot/TFTP (section 5.5).
+- kernel does not boot: UART and U-Boot/TFTP (section 5.6).
 
 ## 10. Test results
 
