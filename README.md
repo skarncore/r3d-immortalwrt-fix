@@ -11,6 +11,9 @@ to a working image.
 
 ## 0. Two scenarios
 
+**Detailed step-by-step guide with exact commands and expected output:
+[`INSTALL.md`](INSTALL.md).** The condensed version follows.
+
 ### Option 1: stock firmware (UART + TFTP)
 
 Need: a **3.3 V** USB-TTL adapter, three wires, Ethernet between PC and router,
