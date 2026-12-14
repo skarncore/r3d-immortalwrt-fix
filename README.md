@@ -293,6 +293,16 @@ Needs ~25 GB of disk and 4 GB of RAM (add swap if less).
 - before the fix the stall appeared at 108–650 s;
 - a 24-hour uptime was not confirmed at publication time `[P]`.
 
+## License and what we do not distribute
+
+- Patches and scripts are **GPL-2.0** (same as the Linux kernel and
+  OpenWrt/ImmortalWrt).
+- Images are ImmortalWrt builds (GPL-2.0). Full source is available: upstream
+  tag `v24.10.7` + the patches in this repository + `build.sh`.
+- Xiaomi stock images are **not** distributed; the images contain no
+  third-party configs, passwords or MAC addresses.
+- Flashing is done on your own device and at your own risk.
+
 ## Disclaimer
 
 Third-party firmware; use at your own risk. Dump NAND before writing. The
