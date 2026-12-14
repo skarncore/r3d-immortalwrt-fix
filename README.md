@@ -274,8 +274,12 @@ and `blkid` first, then `mount`. Otherwise the dump lands on the internal disk.
 ### 5.5. The USB drive with the images
 
 Why: to carry the images to the router when there is no network yet (install
-from stock, RAMFS) and to keep the official image for rollback. U-Boot does not
-read USB — TFTP only; Linux on the router does.
+from stock, RAMFS) and to keep the official image for rollback.
+
+> **Important: U-Boot does not read the USB drive.** It has no USB commands for
+> that; the only channel is `tftpboot` over Ethernet. The drive is read by Linux
+> (RAMFS or OpenWrt), and `sysupgrade` runs straight from it (section 5.7,
+> option A).
 
 1. Filesystem — **FAT32**: readable by macOS, Windows and OpenWrt. Avoid
    exFAT/NTFS, they need extra packages.
@@ -392,7 +396,25 @@ on the same L2 segment (direct cable or a plain switch).
 
 ### 5.7. Flashing from RAMFS
 
-RAMFS comes up with LAN `192.168.1.1/24`.
+`bootm` brings up RAMFS with LAN `192.168.1.1/24`. From there the image can come
+from two places — **the USB drive** (recommended if you prepared it per section
+5.5) or over HTTP from the PC.
+
+#### Option A: the images are already on the USB drive
+
+```sh
+# on the router (RAMFS)
+ls /dev/sd*; blkid                       # flash is sdb1, internal disk is sda1
+mkdir -p /mnt/usb
+mount /dev/sdb1 /mnt/usb
+cd /mnt/usb
+sha256sum -c sha256sums.txt              # expect OK, OK
+sysupgrade -n -v /mnt/usb/immortalwrt-ipq806x-generic-xiaomi_mi-router-hd-squashfs-sysupgrade.bin
+```
+
+No HTTP, no wget: RAMFS reads the drive directly.
+
+#### Option B: over HTTP from the PC
 
 ```sh
 # on the PC: serve the image and checksums over HTTP
