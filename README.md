@@ -9,6 +9,65 @@ to a working image.
 
 ---
 
+## 0. Two scenarios
+
+### Option 1: stock firmware (UART + TFTP)
+
+Need: a **3.3 V** USB-TTL adapter, three wires, Ethernet between PC and router,
+a TFTP server, a FAT32 USB drive with the images. Takes 40–60 minutes.
+
+1. USB drive: both images + `sha256sums.txt`; on the PC
+   `shasum -a 256 -c sha256sums.txt` → `OK` (section 5.5).
+2. UART: `GND` → pad 3, adapter `TXD` → pad 2, adapter `RXD` → pad 4, do
+   **not** connect `3V3`; `115200 8N1`; verify the adapter with a `TXD`↔`RXD`
+   loopback before touching the board (section 5.2).
+3. Power the router on and wait for the log to start with `U-Boot 2012.07`
+   (section 5.3).
+4. If you can get a stock shell (`Ctrl+C` at `Press Ctrl+C to enter RAMFS...`
+   `[P]` or SSH via XMiR-Patcher) — **dump NAND** to the drive (section 5.4).
+   Without a shell, proceed without a dump and accept the risk.
+5. Get to `(IPQ) #` `[P]`: from the stock shell zero both kernel slots
+   (`dd if=/dev/zero of=/dev/mtd4 bs=1M count=1`, same for `mtd5`),
+   `sync; reboot` (section 5.6).
+6. In U-Boot: `setenv ipaddr 169.254.196.50`, `setenv netmask 255.255.0.0`,
+   `setenv serverip 169.254.196.113`, `tftpboot 0x44000000
+   immortalwrt-ipq806x-generic-xiaomi_mi-router-hd-initramfs-uImage`,
+   `bootm 0x44000000` (section 5.6).
+7. In RAMFS: `mount /dev/sdb1 /mnt/usb`, `sha256sum -c sha256sums.txt`,
+   `sysupgrade -n -v /mnt/usb/immortalwrt-ipq806x-generic-xiaomi_mi-router-hd-squashfs-sysupgrade.bin`
+   (section 5.7, option A).
+8. After 1–3 minutes: `http://192.168.1.1`, set the root password, configure WAN
+   and Wi-Fi (section 5.8), verify the fix (section 6).
+
+Risk: step 5 deliberately breaks boot — until step 7 the router does not boot,
+and the only way back is UART + TFTP.
+
+### Option 2: already on OpenWrt/ImmortalWrt 24.10 (no TFTP)
+
+Need: the `…-squashfs-sysupgrade.bin` file (from the drive or the release).
+Takes 10–15 minutes.
+
+```sh
+# checksums — on the PC or on the router
+shasum -a 256 -c sha256sums.txt          # macOS; Linux: sha256sum -c
+# flash from the drive (no network) or from /tmp
+sysupgrade -n -v /mnt/usb/immortalwrt-ipq806x-generic-xiaomi_mi-router-hd-squashfs-sysupgrade.bin
+```
+
+1. `-n` keeps no config; **without** `-n` the config is carried over — then make
+   sure the `wanwatch` workaround is stopped or removed.
+2. After the reboot verify the fix (section 6): `rx-internal-delay-ps = 0x7d0`
+   and `rx_packets` growing while `carrier=1`.
+3. Rollback: `sysupgrade` back to the previous image; keep it on the drive
+   (section 9).
+
+**Building it yourself** — two commands as well:
+
+```sh
+git clone https://github.com/skarncore/r3d-immortalwrt-fix && cd r3d-immortalwrt-fix
+./build.sh
+```
+
 ## 1. In short
 
 - Symptom: 1–15 minutes after boot the internet dies, **receive** on `wan`
