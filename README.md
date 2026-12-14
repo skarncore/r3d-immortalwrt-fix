@@ -145,13 +145,60 @@ That is why the release has exactly two images: `initramfs-uImage` (RAM) and
 
 ### 5.2. UART wiring
 
-1. Open the case and locate the 4-pad row (`3V3`, `RX`, `GND`, `TX` — check
-   the silkscreen order on your board; see section 11 for the case and ports).
-2. Connect **only three** wires: `GND` ↔ `GND`, adapter `TX` → router `RX`,
-   adapter `RX` → router `TX`. Do **not** connect `3V3`.
-3. Verify `GND` continuity to the board shield with a multimeter.
-4. Terminal: `115200 8N1`, no flow control, e.g.
-   `screen /dev/tty.usbserial-* 115200` or `picocom -b 115200 /dev/ttyUSB0`.
+You need a USB-TTL adapter **rated 3.3 V only** (CP2102 or CH340 with a
+3.3/5 V switch) and three Dupont wires. The router is powered only by its own
+12 V supply.
+
+#### Diagram
+
+```text
+      USB-TTL adapter (switch set to 3.3 V)              Xiaomi R3D board
+   ┌──────────────────────────────────┐            ┌──────────────────────────────┐
+   │                                  │            │  4-pad row (J12)             │
+   │  GND ●───────────────────────────┼────────────┼──● 3   Black / GND           │
+   │  TXD ●───────────────────────────┼────────────┼──● 2   Green / RX   ← input  │
+   │  RXD ●───────────────────────────┼────────────┼──● 4   White / TX   → output │
+   │  3V3 ○   DO NOT CONNECT          │            │  ● 1   3V3         (leave)   │
+   └──────────────────────────────────┘            └──────────────────────────────┘
+              │                                                    │
+              └── USB to the computer               12 V PSU ─────┘  (own power)
+```
+
+Signals are **crossed**: adapter output → router input, adapter input → router
+output. Never join `TX` to `TX`.
+
+| Pad on the board | Silkscreen label | Wire goes to |
+| --- | --- | --- |
+| 1 | `1` / `3V3` | **nothing** — the router is not powered from the adapter |
+| 2 | `Green/RX` | adapter `TXD` (adapter output → router input) |
+| 3 | `Black/GND` | adapter `GND` (mandatory, without it the signal floats) |
+| 4 | `White/TX` | adapter `RXD` (router output → adapter input) |
+
+#### Order of connection
+
+1. Power the router off and unplug its PSU.
+2. Set the adapter switch to **3.3 V** (5 V TTL can kill the SoC).
+3. Connect `GND` (pad 3) first, then the signals: adapter `TXD` → pad 2,
+   adapter `RXD` → pad 4. Leave pad 1 (`3V3`) alone.
+4. Check with a multimeter: `GND` should beep against the board shield (≈0 Ω),
+   `3V3` must **not** beep against `GND` (otherwise there is a short).
+5. **Loopback test before touching the board:** short the adapter's `TXD` and
+   `RXD` together, type in the terminal — characters must come back. If they do,
+   adapter and wires are fine; if not, replace them instead of poking the board.
+6. Terminal: `115200 8N1`, **no** flow control (RTS/CTS unused):
+   `screen /dev/tty.usbserial-* 115200` (macOS), `picocom -b 115200 /dev/ttyUSB0`.
+7. Power the router on. The log starts with `U-Boot 2012.07` (section 5.3).
+
+#### Mechanics: why it "works, then stops"
+
+A female Dupont connector on a bare through-hole holds poorly: receive (`RX`)
+usually works while transmit (`TX`) drops until you press the wire. For dumping
+and flashing, solder a 2.54 mm header or use pins with a lock. Keep the wires
+short (10–20 cm) — at 115200 a long tail adds garbage to the log.
+
+On a working firmware there will be no `(IPQ) #` prompt: the console is a
+monitor only. The prompt appears only when the kernel boot failed — then U-Boot
+accepts `setenv`, `tftpboot`, `bootm` (section 5.6).
 
 ### 5.3. Getting a console
 
