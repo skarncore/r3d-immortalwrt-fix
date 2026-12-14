@@ -145,7 +145,7 @@ That is why the release has exactly two images: `initramfs-uImage` (RAM) and
 ### 5.2. UART wiring
 
 1. Open the case and locate the 4-pad row (`3V3`, `RX`, `GND`, `TX` — check
-   the silkscreen order on your board).
+   the silkscreen order on your board; see section 11 for the case and ports).
 2. Connect **only three** wires: `GND` ↔ `GND`, adapter `TX` → router `RX`,
    adapter `RX` → router `TX`. Do **not** connect `3V3`.
 3. Verify `GND` continuity to the board shield with a multimeter.
@@ -305,6 +305,40 @@ Needs ~25 GB of disk and 4 GB of RAM (add swap if less).
   pauses, `carrier=1`, `speed=1000`, zero stall windows;
 - before the fix the stall appeared at 108–650 s;
 - a 24-hour uptime was not confirmed at publication time `[P]`.
+
+## 11. The device and its ports (diagram)
+
+This is a **diagram**, not a photograph: no third-party photos are stored in this
+repository. Case and PCB photos are available in the FCC database under ID
+`2AIMRMIWIFIR3D` (`fccid.io/2AIMRMIWIFIR3D`) and on Xiaomi's product page.
+
+```text
+                          front panel
+             ┌──────────────────────────────────┐
+             │            ●  indicator          │
+             └──────────────────────────────────┘
+
+                           rear panel
+  ┌──────────────────────────────────────────────────────────┐
+  │   ○      ▭       ▭       ▭       ▭       ▭        ⌾      │
+  │  12 V   WAN    LAN1    LAN2    LAN3   USB 3.0    Reset   │
+  └──────────────────────────────────────────────────────────┘
+```
+
+| Item | What it is |
+| --- | --- |
+| Power | 12 V DC, 3 A, barrel jack |
+| WAN | one 1 GbE RJ-45 port — the ISP/ONT cable goes here |
+| LAN1–LAN3 | three 1 GbE RJ-45 ports (`lan1`–`lan3` in DSA; there is no `lan4`) |
+| USB 3.0 | one port |
+| Reset | reset button / recessed hole `[P]` |
+| Indicator | one LED on the front panel `[P]` |
+| Inside | 2.5″ 1 TB HDD, a fan, a 4-pad 3.3 V UART (115200 8N1) |
+
+Platform: IPQ8064 (2 cores, 1.4 GHz), 512 MB RAM, 256 MB NAND, QCA8337 switch
+(7 ports, 4 exposed), Wi-Fi QCA9980 (2.4 GHz) + QCA9984 (5 GHz), both 4×4.
+Specs source: WikiDevi, `Xiaomi MiWiFi HD (R3D)` (CC BY-SA 3.0); ports checked
+against the board DTS.
 
 ## License and what we do not distribute
 
