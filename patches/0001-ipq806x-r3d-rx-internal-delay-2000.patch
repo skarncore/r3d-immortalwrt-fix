@@ -1,0 +1,19 @@
+From: R3D owner <noreply@example.org>
+Subject: [PATCH 1/2] ipq806x: xiaomi mi-router-hd: restore RGMII RX delay 2000 ps
+
+The swconfig -> DSA conversion in OpenWrt 24.10 lost the 2016 fix that set
+rx-internal-delay-ps = 2000 on the QCA8337 CPU port. With 1000 the WAN
+receive path stalls after 1-15 minutes while TX keeps working.
+See openwrt/openwrt#18979 and PR #26259.
+---
+--- a/arch/arm/boot/dts/qcom/qcom-ipq8064-mi-router-hd.dts
++++ b/arch/arm/boot/dts/qcom/qcom-ipq8064-mi-router-hd.dts
+@@ -454,7 +454,7 @@
+ 				ethernet = <&gmac1>;
+ 				phy-mode = "rgmii";
+ 				tx-internal-delay-ps = <1000>;
+-				rx-internal-delay-ps = <1000>;
++				rx-internal-delay-ps = <2000>;
+ 
+ 				fixed-link {
+ 					speed = <1000>;

@@ -1,0 +1,14 @@
+--- a/drivers/net/dsa/qca/qca8k-8xxx.c
++++ b/drivers/net/dsa/qca/qca8k-8xxx.c
+@@ -1069,7 +1069,10 @@
+ 	 * If more device require this consider adding
+ 	 * a dedicated binding.
+ 	 */
+-	if (of_machine_is_compatible("qcom,ipq8064"))
++	if (of_machine_is_compatible("xiaomi,mi-router-hd"))
++		/* This board feeds its WAN MAC from RGMII1, so 1.8V must be selected there. */
++		mask |= QCA8K_MAC_PWR_RGMII1_1_8V;
++	else if (of_machine_is_compatible("qcom,ipq8064"))
+ 		mask |= QCA8K_MAC_PWR_RGMII0_1_8V;
+ 
+ 	/* SoC specific settings for ipq8065 */
