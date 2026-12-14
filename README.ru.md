@@ -8,17 +8,55 @@ IPQ8064 + QCA8337). Лечит остановку **приёма** на WAN в O
 
 ---
 
-## 0. Быстрый путь
+## 0. Два сценария
 
-**Уже стоит OpenWrt/ImmortalWrt 24.10** — две команды:
+### Вариант 1: стоит заводская прошивка (UART + TFTP)
+
+Нужно: USB-TTL **3,3 В**, три провода, Ethernet между ПК и роутером,
+TFTP-сервер, флешка FAT32 с образами. Время — 40–60 минут.
+
+1. Флешка: оба образа + `sha256sums.txt`, на ПК `shasum -a 256 -c sha256sums.txt`
+   → `OK` (§5.5).
+2. UART: `GND` → площадка 3, `TXD` адаптера → площадка 2, `RXD` адаптера →
+   площадка 4, `3V3` **не подключать**; `115200 8N1`; петля `TXD`↔`RXD`
+   проверена до подключения к плате (§5.2).
+3. Включить роутер, дождаться лога с `U-Boot 2012.07` (§5.3).
+4. Если удаётся попасть в шелл стока (`Ctrl+C` на `Press Ctrl+C to enter
+   RAMFS...` `[П]` или SSH через XMiR-Patcher) — **снять дамп NAND** на флешку
+   (§5.4). Если шелла нет, идти без дампа, понимая риск.
+5. Получить `(IPQ) #` `[П]`: из шелла стока обнулить оба слота ядра
+   (`dd if=/dev/zero of=/dev/mtd4 bs=1M count=1`, то же для `mtd5`),
+   `sync; reboot` (§5.6).
+6. В U-Boot: `setenv ipaddr 169.254.196.50`, `setenv netmask 255.255.0.0`,
+   `setenv serverip 169.254.196.113`, `tftpboot 0x44000000
+   immortalwrt-ipq806x-generic-xiaomi_mi-router-hd-initramfs-uImage`,
+   `bootm 0x44000000` (§5.6).
+7. В RAMFS: `mount /dev/sdb1 /mnt/usb`, `sha256sum -c sha256sums.txt`,
+   `sysupgrade -n -v /mnt/usb/immortalwrt-ipq806x-generic-xiaomi_mi-router-hd-squashfs-sysupgrade.bin`
+   (§5.7, вариант А).
+8. Через 1–3 минуты: `http://192.168.1.1`, пароль root, WAN и Wi-Fi (§5.8),
+   проверить фикс (§6).
+
+Риск: шаг 5 осознанно ломает загрузку — до шага 7 роутер не грузится, и путь
+назад только через UART + TFTP.
+
+### Вариант 2: уже стоит OpenWrt/ImmortalWrt 24.10 (без TFTP)
+
+Нужно: файл `…-squashfs-sysupgrade.bin` (с флешки или из релиза). Время —
+10–15 минут.
 
 ```sh
-wget -O /tmp/fw.bin https://github.com/skarncore/r3d-immortalwrt-fix/releases/download/v24.10.7-r3dfix1/immortalwrt-ipq806x-generic-xiaomi_mi-router-hd-squashfs-sysupgrade.bin
-sysupgrade -v /tmp/fw.bin          # -n — не сохранять конфиг
+# sums — на ПК или на роутере
+shasum -a 256 -c sha256sums.txt          # macOS; Linux: sha256sum -c
+# прошивка: с флешки (без сети) или из /tmp
+sysupgrade -n -v /mnt/usb/immortalwrt-ipq806x-generic-xiaomi_mi-router-hd-squashfs-sysupgrade.bin
 ```
 
-**Заводская прошивка** — парой команд не обойтись: SSH на стоке не
-включается, нужен UART (раздел 5).
+1. `-n` — без сохранения конфига; **без** `-n` конфиг переносится, и тогда надо
+   проверить, что сторож `wanwatch` выключен или удалён.
+2. После ребута — проверка фикса (§6): `rx-internal-delay-ps = 0x7d0`,
+   `rx_packets` растёт при `carrier=1`.
+3. Откат: `sysupgrade` на прежний образ; держите его на флешке (§9).
 
 **Своя сборка** — тоже две команды:
 
