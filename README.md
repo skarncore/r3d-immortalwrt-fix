@@ -80,7 +80,9 @@ git clone https://github.com/skarncore/r3d-immortalwrt-fix && cd r3d-immortalwrt
   `rx-internal-delay-ps = 1000` instead of `2000`.
 - Fix: two patches (DTS + `qca8k` driver) and a rebuild from tag `v24.10.7`.
 - Ready images: in this repository's release; installing from stock requires
-  3.3 V UART (SSH cannot be enabled on stock).
+  3.3 V UART (stock SSH cannot be enabled: `ssh_en=0`, Mi-account binding is
+  gone; the third-party XMiR-Patcher does give root on `2.29.5` — that is how we
+  dumped the flash — but do not rely on it).
 
 ## 2. History: how it started and what got in the way
 
@@ -119,7 +121,7 @@ Hence the move to a 6.6 kernel (ImmortalWrt 24.10.x).
 | Step | Problem | Finding | Solution |
 | --- | --- | --- | --- |
 | 1 | Stock degrades (route cache) | cache code exists only in kernels ≤ 3.5 | move to 24.10.x |
-| 2 | SSH cannot be enabled on stock | no image with `ssh_en` available; only via NVRAM | 3.3 V UART console |
+| 2 | SSH cannot be enabled on stock | `ssh_en=0` in the defaults, Mi-account binding removed | 3.3 V UART console (XMiR-Patcher gave root on `2.29.5`, but it is a third-party tool, not a guarantee) |
 | 3 | UART: TX contact unstable | bare through-holes hold the wire poorly | soldered 2.54 mm header or fixed pins |
 | 4 | No pause in U-Boot | keys are not captured during `bootdelay` | enter via `Press Ctrl+C to enter RAMFS...`; on failed kernel boot the `(IPQ) #` prompt appears |
 | 5 | TFTP on macOS | stock `tftpd` silently dies in background, port 69 not listening | Python UDP server under `sudo` |
