@@ -463,10 +463,23 @@ Needs ~25 GB of disk and 4 GB of RAM (add swap if less).
 
 ## 10. Test results
 
-- 45 minutes of continuous WAN receive load: `rx_packets` grows without
-  pauses, `carrier=1`, `speed=1000`, zero stall windows;
-- before the fix the stall appeared at 108–650 s;
-- a 24-hour uptime was not confirmed at publication time `[P]`.
+Measured on the live R3D on 2026-12-14, build from this release, with the
+`wanwatch` workaround stopped (so it could not mask a stall), under WAN receive
+load.
+
+| Metric | Value |
+| --- | --- |
+| Window | 15:05:25 → 15:47:59, uptime 224 → 2778 s (**~42.6 min** under load) |
+| Samples (every 30 s) | 86 |
+| `rx_packets` | 656,277 → 12,453,627 (**+11.8 M packets**) |
+| Stall windows | **0** |
+| 30 s delta | min 72,278, max 256,801 packets |
+| Link | `carrier=1`, `speed=1000` throughout |
+| `rx_bytes` | ≈3.0 GB |
+
+Before the fix the stall appeared at 108–650 s of uptime — the test window
+covers the worst observed case more than four times over. A 24-hour uptime was
+not confirmed at publication time `[P]`.
 
 ## 11. The device and its ports (diagram)
 
