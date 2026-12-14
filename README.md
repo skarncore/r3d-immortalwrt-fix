@@ -315,7 +315,7 @@ repository. Case and PCB photos are available in the FCC database under ID
 ```text
                           front panel
              ┌──────────────────────────────────┐
-             │            ●  indicator          │
+             │      ●  indicator (3 colours)    │
              └──────────────────────────────────┘
 
                            rear panel
@@ -331,14 +331,16 @@ repository. Case and PCB photos are available in the FCC database under ID
 | WAN | one 1 GbE RJ-45 port — the ISP/ONT cable goes here |
 | LAN1–LAN3 | three 1 GbE RJ-45 ports (`lan1`–`lan3` in DSA; there is no `lan4`) |
 | USB 3.0 | one port |
-| Reset | reset button / recessed hole `[P]` |
-| Indicator | one LED on the front panel `[P]` |
+| Reset | reset button (`KEY_RESTART` in the DTS) |
+| Power | a second button, labelled POWER on the case; OpenWrt maps it to `KEY_POWER` (sleep), it does not cut power |
+| Indicator | one front indicator with three LEDs: red, blue, yellow |
 | Inside | 2.5″ 1 TB HDD, a fan, a 4-pad 3.3 V UART (115200 8N1) |
 
 Platform: IPQ8064 (2 cores, 1.4 GHz), 512 MB RAM, 256 MB NAND, QCA8337 switch
 (7 ports, 4 exposed), Wi-Fi QCA9980 (2.4 GHz) + QCA9984 (5 GHz), both 4×4.
-Specs source: WikiDevi, `Xiaomi MiWiFi HD (R3D)` (CC BY-SA 3.0); ports checked
-against the board DTS.
+Specs source: WikiDevi, `Xiaomi MiWiFi HD (R3D)` (CC BY-SA 3.0); buttons, LEDs
+and ports checked against the board DTS (`v24.10.7`,
+`qcom-ipq8064-mi-router-hd.dts`).
 
 ## License and what we do not distribute
 
