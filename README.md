@@ -182,6 +182,9 @@ LuCI with English and Russian. No third-party configs, MACs or passwords.
 
 ## 5. Installing from stock firmware (detailed)
 
+For a first install use [`INSTALL.md`](INSTALL.md) — every step there has a
+command and the expected output, with no assumptions about your experience.
+
 ### 5.0. Image types and which one actually works
 
 | Image | How it is usually written | Result on R3D |
